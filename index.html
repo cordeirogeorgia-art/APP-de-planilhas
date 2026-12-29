@@ -327,6 +327,7 @@
           { id: uid(), modulo: 'M01 - Balcão Pia', descricao: 'Lateral Esquerda', qtd: 1, comp: 720, larg: 550, esp: 15, material: 'Branco Tx', veio: 'Sem Veio', maquina: 'Seccionadora', detalheCNC: '', status: 'Cortado' },
           { id: uid(), modulo: 'M02 - Torre Quente', descricao: 'Frente Gavetão', qtd: 2, comp: 700, larg: 340, esp: 18, material: 'Louro Freijó', veio: 'Horizontal', maquina: 'CNC', detalheCNC: 'Rebaixo cava J 45°', status: 'Pendente' }
         ],
+        arquivoSketchup: null,
         externos: [
           { id: uid(), categoria: 'Porta Alumínio', fornecedor: 'Vidraçaria Central', os: 'OS-402', descricao: 'Perfil Anodizado Preto + Vidro Reflecta Bronze', qtd: 2, medidas: '900 x 450', detalhe: '2 furos dobradiça copo 35mm', dataPedido: '2026-12-19', previsao: '2027-01-05', status: 'Pedido Feito', conferencia: 'Pendente' }
         ],
@@ -783,6 +784,7 @@
 
     // --- ABA 4: CORTE E USINAGEM CNC ---
     function renderTab4CNC(p) {
+      const arq = p.arquivoSketchup;
       return `
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
           <div>
@@ -793,6 +795,50 @@
             class="bg-brand-amber hover:bg-brand-amberHover text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow self-start sm:self-auto">
             + Adicionar Peça
           </button>
+        </div>
+
+        <!-- ANEXO: DESENHO SKETCHUP -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-brand-amber flex items-center justify-center shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                </svg>
+              </div>
+              <div>
+                <h3 class="font-bold text-sm text-slate-800">Desenho do SketchUp / Projeto</h3>
+                ${arq ? `
+                  <p class="text-xs text-emerald-700 font-semibold break-all">
+                    ${escapeHtml(arq.nome)} <span class="text-slate-400 font-normal">(${formatFileSize(arq.tamanho)})</span>
+                  </p>
+                ` : `
+                  <p class="text-xs text-slate-500">Envie o arquivo .skp, .pdf, .dxf ou imagem do desenho (máx. ~3 MB).</p>
+                `}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0 flex-wrap">
+              <label class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition inline-flex items-center gap-1.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                </svg>
+                ${arq ? 'Trocar Arquivo' : 'Enviar Arquivo'}
+                <input type="file" accept=".skp,.pdf,.png,.jpg,.jpeg,.dxf,.dwg" class="hidden" onchange="handleSketchupUpload(event)">
+              </label>
+
+              ${arq ? `
+                <button onclick="downloadSketchupFile()"
+                  class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition">
+                  Baixar
+                </button>
+                <button onclick="removeSketchupFile()"
+                  class="text-red-500 hover:bg-red-50 text-xs font-semibold px-2.5 py-2 rounded-xl transition">
+                  Remover
+                </button>
+              ` : ''}
+            </div>
+          </div>
         </div>
 
         ${p.pecas.length === 0 ? emptyState('Nenhuma peça adicionada ao roteamento.') : `
@@ -1176,6 +1222,64 @@
       });
     }
 
+    function formatFileSize(bytes) {
+      if (!bytes) return '0 B';
+      const kb = bytes / 1024;
+      return kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(2)} MB`;
+    }
+
+    function handleSketchupUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const maxBytes = 3 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        showToast('Arquivo muito grande! Use um arquivo de até 3 MB.', 'error');
+        event.target.value = '';
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const p = getProject();
+        p.arquivoSketchup = {
+          nome: file.name,
+          tamanho: file.size,
+          tipo: file.type || 'application/octet-stream',
+          dataUrl: e.target.result,
+          enviadoEm: new Date().toISOString()
+        };
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          showToast('Desenho do SketchUp anexado ✓');
+          renderContent();
+        } catch (err) {
+          p.arquivoSketchup = null;
+          showToast('Espaço insuficiente no navegador para salvar este arquivo.', 'error');
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function downloadSketchupFile() {
+      const p = getProject();
+      if (!p.arquivoSketchup || !p.arquivoSketchup.dataUrl) return;
+      const a = document.createElement('a');
+      a.href = p.arquivoSketchup.dataUrl;
+      a.download = p.arquivoSketchup.nome;
+      a.click();
+    }
+
+    function removeSketchupFile() {
+      confirmAction('Remover arquivo?', 'Deseja remover o desenho do SketchUp deste projeto?', () => {
+        const p = getProject();
+        p.arquivoSketchup = null;
+        saveState(false);
+        showToast('Arquivo removido');
+        renderContent();
+      });
+    }
+
     // =========================================================================
     // PROJETOS (Criar / Excluir)
     // =========================================================================
@@ -1205,7 +1309,7 @@
           vaosEletros: 'Pendente', acessoElevador: 'Pendente', modelagem3D: 'Pendente',
           listaCorte: 'Pendente', liberadoProducao: 'Pendente', pendenciasTecnicas: ''
         },
-        chapas: [], pecas: [], externos: [], ferragens: [], expedicao: []
+        chapas: [], pecas: [], arquivoSketchup: null, externos: [], ferragens: [], expedicao: []
       };
 
       state.projects.push(newProj);
